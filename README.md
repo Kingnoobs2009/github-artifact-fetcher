@@ -1,3 +1,5 @@
+> **Public fork** Use public, non-sensitive inputs and files. Query strings and fragments are omitted from reported URLs. Workflow inputs and issues can be public. Custom request headers are only used for matching HTTPS hosts on the default port.
+
 # GitHub Artifact Fetcher
 
 A GitHub Actions workflow that downloads public or authenticated HTTP(S) files on a GitHub-hosted runner and publishes them as a workflow artifact. It supports manual dispatch and trusted issue-based requests for connector clients.

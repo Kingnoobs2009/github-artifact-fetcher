@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   deriveFilename,
   parseFileSpec,
+  reportUrl,
   sanitizeArtifactName,
   sanitizeRelativePath,
 } from "./fetch-files.ts";
@@ -53,4 +54,9 @@ test("derives filenames from content disposition and URL", () => {
 test("sanitizes artifact names", () => {
   assert.equal(sanitizeArtifactName('  files: one/two?  '), "files-one-two");
   assert.equal(sanitizeArtifactName("...."), "downloaded-files");
+});
+
+test("omits query parameters and fragments from reported locations", () => {
+  assert.equal(reportUrl("https://example.org/file.zip?temp=abc#part"), "https://example.org/file.zip");
+  assert.throws(() => reportUrl("https://user@example.org/"), /Credentials/);
 });

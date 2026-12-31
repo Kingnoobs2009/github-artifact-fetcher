@@ -73,10 +73,12 @@ jobs:
 
     steps:
       - name: Check out downloader
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
 
@@ -152,6 +154,7 @@ jobs:
       - name: Publish summary
         if: always()
         env:
+          LABEL: ${{ steps.download.outputs.artifact_name }}
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
           ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
         run: |
@@ -159,7 +162,7 @@ jobs:
             echo '## File fetch result'
             echo
             if [[ -n "${ARTIFACT_URL:-}" ]]; then
-              echo "- Artifact: [${{ steps.download.outputs.artifact_name }}](${ARTIFACT_URL})"
+              echo "- Artifact: [${LABEL}](${ARTIFACT_URL})"
               echo "- Artifact digest: \`${ARTIFACT_DIGEST}\`"
             else
               echo '- No artifact was uploaded.'

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, createWriteStream } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
@@ -185,12 +185,18 @@ function validateHttpUrl(value: string, lineNumber?: number): URL {
   try {
     url = new URL(value);
   } catch {
-    throw new Error(`${lineNumber ? `Line ${lineNumber}: ` : ""}invalid URL: ${value}`);
+    throw new Error(`${lineNumber ? `Line ${lineNumber}: ` : ""}invalid URL`);
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
-    throw new Error(`${lineNumber ? `Line ${lineNumber}: ` : ""}only HTTP(S) URLs are supported: ${value}`);
+    throw new Error(`${lineNumber ? `Line ${lineNumber}: ` : ""}only HTTP(S) URLs are supported`);
   }
+  if (url.username || url.password) throw new Error("Credentials in URLs are unsupported");
   return url;
+}
+
+export function reportUrl(input: string): string {
+  const url = validateHttpUrl(input);
+  return url.origin + url.pathname;
 }
 
 function parsePositiveInteger(value: string | undefined, fallback: number, name: string, minimum = 1): number {
@@ -243,7 +249,7 @@ async function fetchWithRedirects(urlValue: string, config: Config, signal: Abor
     const headers = new Headers({
       Accept: "*/*",
       "User-Agent": DEFAULT_USER_AGENT,
-      ...(config.hostHeaders[current.hostname.toLowerCase()] ?? {}),
+      ...(current.protocol === "https:" && !current.port ? config.hostHeaders[current.hostname.toLowerCase()] ?? {} : {}),
     });
 
     const response = await fetch(current, {
@@ -254,10 +260,10 @@ async function fetchWithRedirects(urlValue: string, config: Config, signal: Abor
     });
 
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    await response.body?.cancel();
     const location = response.headers.get("location");
     if (!location) throw new Error(`HTTP ${response.status} redirect did not include a Location header`);
     if (redirect === MAX_REDIRECTS) throw new Error(`Exceeded ${MAX_REDIRECTS} redirects`);
-    await response.body?.cancel();
     current = validateHttpUrl(new URL(location, current).toString());
   }
 
@@ -291,12 +297,12 @@ async function downloadEntry(entry: DownloadEntry, index: number, config: Config
 
     try {
       const response = await fetchWithRedirects(entry.url, config, controller.signal);
-      if (!response.ok) {
+      if (!response.ok || response.status === 206) {
+        await response.body?.cancel();
         const message = `HTTP ${response.status} ${response.statusText}`;
         if (retryableStatus(response.status) && attempt <= config.retries) {
-          await response.body?.cancel();
           lastError = message;
-          console.warn(`Retrying ${entry.url} after attempt ${attempt}: ${lastError}`);
+          console.warn(`Retrying ${reportUrl(entry.url)} after attempt ${attempt}: ${lastError}`);
           await sleep(retryDelayMs(attempt, response.headers.get("retry-after")));
           continue;
         }
@@ -306,6 +312,7 @@ async function downloadEntry(entry: DownloadEntry, index: number, config: Config
 
       const contentLength = parseContentLength(response.headers.get("content-length"));
       if (contentLength !== undefined && contentLength > config.maxFileSizeBytes) {
+        await response.body?.cancel();
         throw new PermanentDownloadError(`Content-Length ${contentLength} exceeds limit ${config.maxFileSizeBytes}`);
       }
 
@@ -313,7 +320,7 @@ async function downloadEntry(entry: DownloadEntry, index: number, config: Config
       claimedRelativePath ??= claimUniquePath(initialName, claimedPaths);
       const relativePath = claimedRelativePath;
       const outputPath = resolveInside(config.outputDir, relativePath);
-      partPath = `${outputPath}.part`;
+      partPath = `${outputPath}.${randomUUID()}.part`;
       await mkdir(dirname(outputPath), { recursive: true });
 
       const hash = createHash("sha256");
@@ -340,9 +347,9 @@ async function downloadEntry(entry: DownloadEntry, index: number, config: Config
 
       return {
         index,
-        url: entry.url,
+        url: reportUrl(entry.url),
         requestedName: entry.name,
-        finalUrl: response.url || entry.url,
+        finalUrl: reportUrl(response.url || entry.url),
         outputPath: relative(config.outputDir, outputPath).split(sep).join("/"),
         bytes,
         sha256: digest,
@@ -354,7 +361,7 @@ async function downloadEntry(entry: DownloadEntry, index: number, config: Config
       lastError = errorMessage(error);
       if (partPath) await rm(partPath, { force: true }).catch(() => undefined);
       if (attempt <= config.retries && !(error instanceof PermanentDownloadError)) {
-        console.warn(`Retrying ${entry.url} after attempt ${attempt}: ${lastError}`);
+        console.warn(`Retrying ${reportUrl(entry.url)} after attempt ${attempt}: ${lastError}`);
         await sleep(retryDelayMs(attempt, null));
         continue;
       }
@@ -366,7 +373,7 @@ async function downloadEntry(entry: DownloadEntry, index: number, config: Config
 
   return {
     index,
-    url: entry.url,
+    url: reportUrl(entry.url),
     requestedName: entry.name,
     status: "failed",
     attempts,
@@ -376,6 +383,9 @@ async function downloadEntry(entry: DownloadEntry, index: number, config: Config
 
 function claimUniquePath(input: string, claimed: Set<string>): string {
   const normalizedInput = sanitizeRelativePath(input);
+  if (/^(manifest\.json|SHA256SUMS)\//i.test(normalizedInput)) {
+    throw new PermanentDownloadError("A report cannot be used as a directory");
+  }
   if (!claimed.has(normalizedInput)) {
     claimed.add(normalizedInput);
     return normalizedInput;
@@ -403,7 +413,7 @@ function resolveInside(root: string, relativePath: string): string {
 
 async function runPool(entries: DownloadEntry[], config: Config): Promise<DownloadResult[]> {
   const results: DownloadResult[] = new Array(entries.length);
-  const claimedPaths = new Set<string>();
+  const claimedPaths = new Set<string>(["manifest.json", "SHA256SUMS"]);
   let cursor = 0;
   let stop = false;
 
@@ -426,7 +436,7 @@ async function runPool(entries: DownloadEntry[], config: Config): Promise<Downlo
     if (!results[index]) {
       results[index] = {
         index,
-        url: entries[index].url,
+        url: reportUrl(entries[index].url),
         requestedName: entries[index].name,
         status: "skipped",
         attempts: 0,
