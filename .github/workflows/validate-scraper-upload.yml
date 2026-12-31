@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   validate:
-    if: startsWith(github.event.issue.title, '[validate-scraper]') && github.event.comment.body == 'RUN_VALIDATION'
+    if: github.repository == 'rikhoffbauer/github-artifact-fetcher' && github.event.comment.author_association == 'OWNER' && startsWith(github.event.issue.title, '[validate-scraper]') && github.event.comment.body == 'RUN_VALIDATION'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -35,9 +35,9 @@ jobs:
         run: |
           set -euo pipefail
           gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" \
-            --jq '.[] | select(.body | startswith("CHUNK ")) | .body' \
+            --jq '.[] | select(.author_association == "OWNER") | select(.body | startswith("CHUNK ")) | .body' \
             | sort > chunks.txt
-          expected_sha="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" --jq '.[] | select(.body | startswith("SHA256 ")) | .body' | tail -1 | cut -d' ' -f2)"
+          expected_sha="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" --jq '.[] | select(.author_association == "OWNER") | select(.body | startswith("SHA256 ")) | .body' | tail -1 | cut -d' ' -f2)"
           test -n "$expected_sha"
           sed -E 's/^CHUNK [0-9]+://' chunks.txt | tr -d '\n' | base64 -d > source.tar.xz
           echo "$expected_sha  source.tar.xz" | sha256sum -c -

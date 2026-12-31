@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   check:
-    if: startsWith(github.event.issue.title, '[validate-scraper]') && github.event.comment.body == 'CHECK_CHUNKS'
+    if: github.repository == 'rikhoffbauer/github-artifact-fetcher' && github.event.comment.author_association == 'OWNER' && startsWith(github.event.issue.title, '[validate-scraper]') && github.event.comment.body == 'CHECK_CHUNKS'
     runs-on: ubuntu-latest
     steps:
       - name: Report uploaded chunk indices
@@ -20,7 +20,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          indices="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" --jq '.[] | select(.body | startswith("CHUNK ")) | .body[6:9]' | sort | tr '\n' ',')"
+          indices="$(gh api --paginate "repos/$REPOSITORY/issues/$ISSUE_NUMBER/comments" --jq '.[] | select(.author_association == "OWNER") | select(.body | startswith("CHUNK ")) | .body[6:9]' | sort | tr '\n' ',')"
           indices="${indices%,}"
           count="$(tr ',' ' ' <<<"$indices" | wc -w | tr -d ' ')"
           gh issue edit "$ISSUE_NUMBER" --repo "$REPOSITORY" --title "[validate-scraper] chunks=$count [$indices]"
